@@ -283,7 +283,12 @@
     const dataHoje = () => dataLocal(new Date());
     const dataBR = s => s ? s.slice(0,10).split('-').reverse().join('/') + (s.length > 10 ? ' às ' + s.slice(11) : '') : '';
     async function api(url, method = 'GET', body) {
-      const r = await fetch('/api/' + url, {method, headers: {'Content-Type':'application/json'}, body: body && JSON.stringify(body)});
+      let r;
+      try {
+        r = await fetch('/api/' + url, {method, headers: {'Content-Type':'application/json'}, body: body && JSON.stringify(body)});
+      } catch {
+        throw Error('Não foi possível conectar ao servidor. Verifique se o Organiza está em execução e tente novamente.');
+      }
       const j = await r.json();
       if (!r.ok) { if (r.status === 401) tela(false); throw Error(j.erro); }
       return j;
