@@ -76,6 +76,8 @@ Planejar e desenvolver uma aplicação web que permita cadastrar, organizar e ac
 
 As semanas devem ser convertidas em datas após a confirmação do prazo pelo professor.
 
+A hospedagem escolhida é Render e a configuração está em `render.yaml`. A publicação aguarda a revisão e aprovação dos custos do plano com disco persistente.
+
 ## 8. Riscos
 
 | Risco | Probabilidade | Impacto | Resposta |
@@ -91,7 +93,8 @@ As semanas devem ser convertidas em datas após a confirmação do prazo pelo pr
 ## 9. Acompanhamento
 
 - Reunião semanal em dia e horário definidos pela equipe.
-- Tarefas no GitHub Projects com responsável, prazo e estado.
+- Tarefas no [quadro Organiza - Planejamento](https://github.com/users/L1nconlLast/projects/1), com responsável, prioridade, prazo e etapa.
 - Estados: A fazer, Em andamento, Em revisão/teste, Concluída e Bloqueada.
 - Impedimentos devem ser comunicados imediatamente no grupo da equipe.
 - Mudanças de escopo devem registrar o que mudou, a justificativa, o impacto e a data.
+- O prazo final permanece pendente de confirmação do professor; não foram atribuídas datas fictícias às etapas.

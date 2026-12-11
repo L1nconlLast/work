@@ -1,123 +1,421 @@
-<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Organiza</title>
-<style>
-:root{--f:#eef2f6;--c:#fff;--t:#1d2a44;--a:#2f5bea;--l:#c9d2e0;color-scheme:light}
-@media(prefers-color-scheme:dark){:root{--f:#131a2a;--c:#1c2539;--t:#e6ebf5;--a:#7d9bff;--l:#34405c;color-scheme:dark}}
-*{box-sizing:border-box}body{margin:0;background:var(--f);color:var(--t);font:16px/1.45 "Trebuchet MS",system-ui,sans-serif}
-main{max-width:960px;margin:auto;padding:20px}h1{font-size:2rem;margin:0}header{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
-input,select,button{font:inherit;color:inherit;background:var(--c);border:1px solid var(--l);border-radius:6px;padding:8px;max-width:100%}
-button{cursor:pointer}.p{background:var(--a);color:var(--f);border-color:var(--a)}
-form,.barra{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}form input:not([type]){flex:1 1 180px}label{display:flex;gap:6px;align-items:center}
-ul{list-style:none;padding:0}li{display:flex;flex-wrap:wrap;gap:8px;align-items:center;background:var(--c);padding:10px 12px;margin:6px 0;border-left:6px solid var(--a)}
-li div{flex:1 1 200px;overflow-wrap:anywhere}li small{display:block;opacity:.75}.alta{border-color:#d0453a}.media{border-color:#c98a20}.baixa{border-color:#35906a}.concluida b{text-decoration:line-through}
-#resumo{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:1px;background:var(--l);margin:16px 0}#resumo p{background:var(--c);margin:0;padding:12px}#resumo b{font-size:1.8rem;display:block}
-#auth{max-width:360px;margin:10vh auto}#auth form{flex-direction:column}#auth input{flex:none!important}#erro{position:sticky;top:0;color:#fff;background:#b3302a;padding:10px;z-index:1}[hidden]{display:none!important}
-</style>
-<main>
-<p id="erro" role="alert" hidden></p>
-<section id="auth" hidden><h1>Organiza</h1><p>Suas tarefas e compromissos em um só lugar.</p>
-<form id="fa"><input name="nome" placeholder="Nome (só para criar conta)"><input name="email" type="email" placeholder="E-mail" required><input name="senha" type="password" placeholder="Senha (mínimo 8)" required>
-<button class="p" value="login">Entrar</button><button value="cadastro">Criar conta</button></form></section>
-<section id="app" hidden><header><h1>Organiza</h1><span><span id="quem"></span> <button id="sair">Sair</button></span></header>
-<div id="resumo"></div>
-<h2>Tarefas</h2>
-<form data-r="tarefas"><input name="titulo" placeholder="Título da tarefa" required><input name="descricao" placeholder="Descrição">
-<label>Vence <input name="data_vencimento" type="date"></label>
-<select name="prioridade" aria-label="Prioridade"><option value="baixa">Baixa</option><option value="media" selected>Média</option><option value="alta">Alta</option></select>
-<select name="status" aria-label="Status"><option value="pendente">Pendente</option><option value="em_andamento">Em andamento</option><option value="concluida">Concluída</option></select>
-<select name="id_categoria" aria-label="Categoria"></select><button class="p">Salvar tarefa</button><button type="reset">Limpar</button></form>
-<form data-r="categorias"><input name="nome" placeholder="Nova categoria" required><button>Criar categoria</button></form>
-<div class="barra"><select id="fs" aria-label="Filtrar status"></select><select id="fp" aria-label="Filtrar prioridade"></select><select id="fc" aria-label="Filtrar categoria"></select><button id="excat">Excluir categoria filtrada</button></div>
-<ul id="tarefas"></ul>
-<h2>Compromissos</h2>
-<form data-r="compromissos"><input name="titulo" placeholder="Título do compromisso" required><input name="descricao" placeholder="Descrição">
-<label>Início <input name="data_hora_inicio" type="datetime-local" required></label><label>Fim <input name="data_hora_fim" type="datetime-local"></label><button class="p">Salvar compromisso</button><button type="reset">Limpar</button></form>
-<ul id="compromissos"></ul></section></main>
-<script>
-const $ = s => document.querySelector(s);
-const ST = {pendente:'Pendente', em_andamento:'Em andamento', concluida:'Concluída'};
-const PR = {baixa:'Baixa', media:'Média', alta:'Alta'};
-let d = {tarefas:[], categorias:[], compromissos:[]};
-const esc = s => String(s ?? '').replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`);
-const br = s => s ? s.slice(0,10).split('-').reverse().join('/') + (s.length > 10 ? ' ' + s.slice(11) : '') : '';
-const tela = logado => { $('#app').hidden = !logado; $('#auth').hidden = logado; };
-async function api(url, method = 'GET', body) {
-  const r = await fetch('/api/' + url, {method, headers: {'Content-Type':'application/json'}, body: body && JSON.stringify(body)});
-  const j = await r.json();
-  if (!r.ok) { if (r.status === 401) tela(false); throw Error(j.erro); }
-  return j;
-}
-const tentar = fn => async e => {
-  $('#erro').hidden = true;
-  try { await fn(e); } catch (x) { $('#erro').textContent = x.message; $('#erro').hidden = false; }
-};
-const opcoes = (el, vazio, pares) => {
-  const v = el.value;
-  el.innerHTML = [['', vazio], ...pares].map(([k,n]) => `<option value="${k}">${esc(n)}</option>`).join('');
-  el.value = v; if (el.selectedIndex < 0) el.value = '';
-};
-const item = (r, x, cls, info) => `<li class="${cls}"><div><b>${esc(x.titulo)}</b><small>${esc(info)}</small><small>${esc(x.descricao)}</small></div>
-${r === 'tarefas' ? `<select data-st="${x.id_tarefa}" aria-label="Status">${Object.entries(ST).map(([k,n]) => `<option value="${k}" ${k === x.status ? 'selected' : ''}>${n}</option>`).join('')}</select>` : ''}
-<button data-a="editar" data-r="${r}" data-id="${x.id_tarefa ?? x.id_compromisso}">Editar</button><button data-a="excluir" data-r="${r}" data-id="${x.id_tarefa ?? x.id_compromisso}">Excluir</button></li>`;
-function desenhar() {
-  const cats = d.categorias.map(c => [c.id_categoria, c.nome]);
-  opcoes($('[name=id_categoria]'), 'Sem categoria', cats);
-  opcoes($('#fc'), 'Todas as categorias', cats);
-  const hoje = new Date().toLocaleDateString('sv');
-  const n = s => d.tarefas.filter(t => t.status === s).length;
-  $('#resumo').innerHTML = [...Object.entries(ST).map(([k,v]) => [v, n(k)]),
-    ['Atrasadas', d.tarefas.filter(t => t.status !== 'concluida' && t.data_vencimento && t.data_vencimento < hoje).length]]
-    .map(([v,q]) => `<p><b>${q}</b>${v}</p>`).join('');
-  const lista = d.tarefas.filter(t => (!$('#fs').value || t.status === $('#fs').value) && (!$('#fp').value || t.prioridade === $('#fp').value) && (!$('#fc').value || t.id_categoria == $('#fc').value));
-  $('#tarefas').innerHTML = lista.map(t => item('tarefas', t, `${t.prioridade} ${t.status}`,
-    [`Prioridade ${PR[t.prioridade]}`, cats.find(c => c[0] === t.id_categoria)?.[1], t.data_vencimento && 'vence ' + br(t.data_vencimento)].filter(Boolean).join(', '))).join('') || '<p>Nenhuma tarefa aqui. Cadastre uma acima ou mude os filtros.</p>';
-  $('#compromissos').innerHTML = d.compromissos.map(c => item('compromissos', c, '', br(c.data_hora_inicio) + (c.data_hora_fim ? ' até ' + br(c.data_hora_fim) : ''))).join('') || '<p>Nenhum compromisso. Cadastre um acima.</p>';
-}
-async function carregar() {
-  for (const r in d) d[r] = await api(r);
-  desenhar();
-}
-const limpar = f => { f.reset(); delete f.dataset.id; };
-async function iniciar() {
-  const u = await api('eu');
-  $('#quem').textContent = u.nome; tela(true); await carregar();
-}
-$('#fa').onsubmit = tentar(async e => {
-  e.preventDefault();
-  await api(e.submitter.value, 'POST', Object.fromEntries(new FormData(e.target)));
-  e.target.reset(); await iniciar();
-});
-document.querySelectorAll('form[data-r]').forEach(f => {
-  f.onreset = () => delete f.dataset.id;
-  f.onsubmit = tentar(async e => {
-    e.preventDefault();
-    const id = f.dataset.id;
-    await api(f.dataset.r + (id ? '/' + id : ''), id ? 'PUT' : 'POST', Object.fromEntries(new FormData(f)));
-    limpar(f); await carregar();
-  });
-});
-$('#app').onclick = tentar(async e => {
-  const {a, r, id} = e.target.dataset;
-  if (a === 'excluir' && confirm('Excluir este registro?')) {
-    await api(`${r}/${id}`, 'DELETE');
-    const f = $(`form[data-r=${r}]`); if (f.dataset.id === id) limpar(f);
-    await carregar();
-  }
-  if (a === 'editar') {
-    const f = $(`form[data-r=${r}]`);
-    const x = d[r].find(x => (x.id_tarefa ?? x.id_compromisso) == id);
-    for (const el of f.elements) if (el.name) el.value = x[el.name] ?? '';
-    f.dataset.id = id; f.scrollIntoView(); f.elements.titulo.focus();
-  }
-});
-$('#tarefas').onchange = tentar(async e => { await api('tarefas/' + e.target.dataset.st, 'PUT', {status: e.target.value}); await carregar(); });
-opcoes($('#fs'), 'Todos os status', Object.entries(ST));
-opcoes($('#fp'), 'Todas as prioridades', Object.entries(PR));
-$('#fs').onchange = $('#fp').onchange = $('#fc').onchange = desenhar;
-$('#excat').onclick = tentar(async () => {
-  const id = $('#fc').value;
-  if (!id) throw Error('Escolha uma categoria no filtro primeiro.');
-  if (confirm('Excluir a categoria? As tarefas ficam sem categoria.')) { await api('categorias/' + id, 'DELETE'); $('#fc').value = ''; await carregar(); }
-});
-$('#sair').onclick = tentar(async () => { await api('logout', 'POST', {}); document.querySelectorAll('form').forEach(limpar); d = {tarefas:[], categorias:[], compromissos:[]}; desenhar(); tela(false); });
-iniciar().catch(() => tela(false));
-</script></html>
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f3f2ed">
+  <title>Organiza — sua rotina, em ordem</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --paper: #f3f2ed;
+      --surface: #fffefa;
+      --ink: #292e29;
+      --muted: #737970;
+      --line: #e3e3da;
+      --green: #47634f;
+      --green-dark: #344c3b;
+      --green-wash: #edf2eb;
+      --rust: #b65b40;
+      --rust-wash: #f8ece6;
+      --gold: #a77a31;
+      --shadow: 0 12px 36px rgb(42 48 41 / 5%);
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--paper);
+      color: var(--ink);
+      font: 15px/1.55 "Segoe UI", "Aptos", system-ui, sans-serif;
+    }
+    button, input, select { font: inherit; }
+    button, input, select {
+      max-width: 100%;
+      color: inherit;
+    }
+    button { cursor: pointer; }
+    button:focus-visible, input:focus-visible, select:focus-visible {
+      outline: 3px solid rgb(71 99 79 / 28%);
+      outline-offset: 2px;
+    }
+    [hidden] { display: none !important; }
+    .shell { width: min(1120px, calc(100% - 40px)); margin: 0 auto; padding: 28px 0 56px; }
+    .topbar, .brand, .user-area, .section-heading, .actions, .filters, .field-row {
+      display: flex;
+      align-items: center;
+    }
+    .topbar, .section-heading { justify-content: space-between; gap: 18px; }
+    .topbar { padding-bottom: 24px; border-bottom: 1px solid var(--line); }
+    .brand { gap: 11px; }
+    .brand-mark {
+      display: grid;
+      width: 40px;
+      height: 40px;
+      place-items: center;
+      border-radius: 13px;
+      background: var(--green);
+      color: white;
+      font: 700 22px/1 Georgia, serif;
+    }
+    .brand-name { margin: 0; font-weight: 700; letter-spacing: -.02em; }
+    .brand-note { margin: 1px 0 0; color: var(--muted); font-size: 13px; }
+    .user-area { gap: 12px; color: var(--muted); font-size: 14px; }
+    .hero { display: flex; justify-content: space-between; align-items: end; gap: 24px; padding: 34px 0 24px; }
+    .eyebrow { margin: 0 0 8px; color: var(--green); font-size: 11px; font-weight: 700; letter-spacing: .13em; text-transform: uppercase; }
+    h1, h2, h3, p { margin-top: 0; }
+    h1, h2 { font-family: Georgia, "Times New Roman", serif; font-weight: 500; }
+    h1 { margin-bottom: 7px; font-size: clamp(32px, 5vw, 46px); letter-spacing: -.035em; line-height: 1.12; }
+    .hero-copy { margin: 0; color: var(--muted); }
+    .today { flex: 0 0 auto; color: var(--muted); font-size: 13px; }
+    #resumo { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 22px; }
+    .metric { padding: 15px 17px; border: 1px solid var(--line); border-radius: 13px; background: var(--surface); }
+    .metric span { display: block; color: var(--muted); font-size: 13px; }
+    .metric strong { display: block; margin-top: 3px; font: 500 28px/1.2 Georgia, serif; }
+    .metric.late strong { color: var(--rust); }
+    .workspace { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(280px, .85fr); gap: 18px; align-items: start; }
+    .column { display: grid; gap: 18px; min-width: 0; }
+    .panel, .login-card { border: 1px solid var(--line); border-radius: 16px; background: var(--surface); box-shadow: var(--shadow); }
+    .panel { padding: 21px; }
+    .section-heading { margin-bottom: 15px; }
+    .section-heading h2 { margin: 0; font-size: 23px; }
+    .section-note { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
+    .count { color: var(--muted); font-size: 13px; }
+    form { margin: 0; }
+    .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 11px; }
+    .field { display: grid; gap: 5px; min-width: 0; color: var(--muted); font-size: 12px; font-weight: 600; }
+    .field.wide { grid-column: 1 / -1; }
+    input, select {
+      width: 100%;
+      min-height: 40px;
+      padding: 8px 10px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: #fff;
+      color: var(--ink);
+      font-size: 14px;
+    }
+    input::placeholder { color: #a0a49c; }
+    .form-actions { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
+    .btn, .quiet-btn {
+      min-height: 38px;
+      padding: 8px 13px;
+      border: 1px solid transparent;
+      border-radius: 8px;
+      font-size: 13px;
+      font-weight: 650;
+    }
+    .btn { background: var(--green); color: #fff; }
+    .btn:hover { background: var(--green-dark); }
+    .quiet-btn { border-color: var(--line); background: transparent; color: var(--muted); }
+    .quiet-btn:hover { background: var(--paper); color: var(--ink); }
+    .filters { flex-wrap: wrap; gap: 8px; margin: 19px 0 9px; }
+    .filters input[type="search"] { flex: 1 1 190px; width: auto; }
+    .filters select { flex: 1 1 130px; width: auto; }
+    .collection { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+    .entry, .category-row {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      min-width: 0;
+      padding: 12px 13px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: #fff;
+    }
+    .entry { border-left: 3px solid var(--green); }
+    .entry.alta { border-left-color: var(--rust); }
+    .entry.media { border-left-color: var(--gold); }
+    .entry.baixa { border-left-color: #78927d; }
+    .entry.concluida .entry-title { color: var(--muted); text-decoration: line-through; }
+    .entry-main { flex: 1; min-width: 100px; overflow-wrap: anywhere; }
+    .entry-title { display: block; margin-bottom: 2px; font-weight: 650; }
+    .entry-meta, .entry-description { display: block; margin: 0; color: var(--muted); font-size: 12px; }
+    .entry select { width: auto; min-height: 34px; padding: 5px 25px 5px 8px; font-size: 12px; }
+    .actions { flex: 0 0 auto; gap: 5px; }
+    .actions .quiet-btn { min-height: 32px; padding: 5px 8px; font-size: 12px; }
+    .empty { padding: 20px 10px; color: var(--muted); text-align: center; font-size: 13px; }
+    .category-row strong { display: block; font-size: 14px; }
+    .category-row small { color: var(--muted); }
+    .category-form { display: grid; grid-template-columns: 1fr auto; gap: 8px; margin-bottom: 13px; }
+    .category-form .field { grid-column: 1 / -1; }
+    .notice { margin: 0 0 16px; padding: 11px 14px; border: 1px solid #e8c7b9; border-radius: 9px; background: var(--rust-wash); color: #803e2c; }
+    .login-card { width: min(420px, 100%); margin: 10vh auto; padding: 30px; }
+    .login-card h1 { margin-top: 24px; font-size: 34px; }
+    .login-card > p { color: var(--muted); }
+    .login-card form { display: grid; gap: 12px; margin-top: 22px; }
+    .login-card .form-actions { display: grid; grid-template-columns: 1fr 1fr; }
+    .login-card .btn, .login-card .quiet-btn { width: 100%; }
+    .login-help { margin: 18px 0 0; font-size: 12px; }
+    @media (max-width: 760px) {
+      .shell { width: min(100% - 28px, 600px); padding-top: 16px; }
+      .workspace { grid-template-columns: 1fr; }
+      #resumo { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .panel { padding: 17px; }
+    }
+    @media (max-width: 460px) {
+      .hero { align-items: start; flex-direction: column; gap: 10px; padding-top: 26px; }
+      .today { font-size: 12px; }
+      .user-area { gap: 7px; font-size: 12px; }
+      .brand-note { display: none; }
+      .form-grid { grid-template-columns: 1fr; }
+      .field.wide { grid-column: auto; }
+      .entry { align-items: flex-start; flex-wrap: wrap; }
+      .entry select { margin-left: auto; }
+      .entry .actions { margin-left: auto; }
+      .category-row { align-items: flex-start; flex-wrap: wrap; }
+      .category-row .actions { margin-left: auto; }
+      .login-card { padding: 22px; }
+    }
+    @media (prefers-reduced-motion: no-preference) {
+      button, input, select { transition: border-color .15s ease, background-color .15s ease; }
+    }
+  </style>
+</head>
+<body>
+  <main class="shell">
+    <p id="erro" class="notice" role="alert" hidden></p>
+    <section id="auth" class="login-card" hidden>
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">o</span>
+        <div><p class="brand-name">Organiza</p><p class="brand-note">Seu espaço, no seu ritmo.</p></div>
+      </div>
+      <h1>Um pouco mais de ordem.</h1>
+      <p>Entre para continuar sua rotina ou crie uma conta para começar.</p>
+      <form id="fa">
+        <label class="field">Nome <input name="nome" autocomplete="name" placeholder="Usado só ao criar a conta"></label>
+        <label class="field">E-mail <input name="email" type="email" autocomplete="email" required></label>
+        <label class="field">Senha <input name="senha" type="password" autocomplete="current-password" minlength="8" maxlength="128" required></label>
+        <div class="form-actions">
+          <button class="btn" type="submit" value="login">Entrar</button>
+          <button class="quiet-btn" type="submit" value="cadastro">Criar conta</button>
+        </div>
+      </form>
+      <p class="login-help">Sua conta mantém suas tarefas privadas.</p>
+    </section>
+
+    <section id="app" hidden>
+      <header class="topbar">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">o</span>
+          <div><p class="brand-name">Organiza</p><p class="brand-note">Uma coisa de cada vez.</p></div>
+        </div>
+        <div class="user-area"><span id="quem"></span><button id="sair" class="quiet-btn">Sair</button></div>
+      </header>
+      <section class="hero">
+        <div><p class="eyebrow">Seu espaço de trabalho</p><h1>Seu dia, em ordem.</h1><p class="hero-copy">Veja o que importa e siga no seu ritmo.</p></div>
+        <time id="hoje" class="today"></time>
+      </section>
+      <div id="resumo" aria-label="Resumo das tarefas"></div>
+      <div class="workspace">
+        <div class="column">
+          <section class="panel">
+            <div class="section-heading">
+              <div><h2>Tarefas</h2><p class="section-note">Organize prioridades e prazos.</p></div>
+              <span id="contagem-tarefas" class="count"></span>
+            </div>
+            <form data-r="tarefas">
+              <div class="form-grid">
+                <label class="field wide">O que precisa ser feito?<input name="titulo" placeholder="Ex.: Revisar o trabalho de banco" maxlength="200" required></label>
+                <label class="field wide">Detalhes <input name="descricao" placeholder="Uma observação curta (opcional)" maxlength="2000"></label>
+                <label class="field">Prazo <input name="data_vencimento" type="date"></label>
+                <label class="field">Categoria <select name="id_categoria"></select></label>
+                <label class="field">Prioridade
+                  <select name="prioridade"><option value="baixa">Baixa</option><option value="media" selected>Normal</option><option value="alta">Alta</option></select>
+                </label>
+                <label class="field">Estado
+                  <select name="status"><option value="pendente">A fazer</option><option value="em_andamento">Em andamento</option><option value="concluida">Concluída</option></select>
+                </label>
+              </div>
+              <div class="form-actions"><button class="btn" type="submit">Salvar tarefa</button><button class="quiet-btn" type="reset">Limpar</button></div>
+            </form>
+            <div class="filters" aria-label="Filtros de tarefas">
+              <input id="busca" type="search" aria-label="Buscar tarefa" placeholder="Buscar por título, detalhe ou categoria">
+              <select id="fs" aria-label="Filtrar por estado"></select>
+              <select id="fp" aria-label="Filtrar por prioridade"></select>
+              <select id="fc" aria-label="Filtrar por categoria"></select>
+              <select id="fprazo" aria-label="Filtrar por prazo">
+                <option value="">Todos os prazos</option><option value="atrasadas">Atrasadas</option><option value="hoje">Vencem hoje</option><option value="semana">Próximos 7 dias</option><option value="sem_prazo">Sem prazo</option>
+              </select>
+            </div>
+            <ul id="tarefas" class="collection"></ul>
+          </section>
+          <section class="panel">
+            <div class="section-heading">
+              <div><h2>Categorias</h2><p class="section-note">Agrupe tarefas por assunto.</p></div>
+            </div>
+            <form class="category-form" data-r="categorias">
+              <label class="field">Nome da categoria<input name="nome" placeholder="Ex.: Faculdade" maxlength="200" required></label>
+              <button class="btn" type="submit">Adicionar</button>
+              <label class="field">Descrição <input name="descricao" placeholder="Opcional" maxlength="200"></label>
+            </form>
+            <ul id="categorias" class="collection"></ul>
+          </section>
+        </div>
+        <div class="column">
+          <section class="panel">
+            <div class="section-heading">
+              <div><h2>Compromissos</h2><p class="section-note">Aulas, reuniões e outros horários.</p></div>
+            </div>
+            <form data-r="compromissos">
+              <div class="form-grid">
+                <label class="field wide">Nome do compromisso<input name="titulo" placeholder="Ex.: Orientação do projeto" maxlength="200" required></label>
+                <label class="field wide">Detalhes <input name="descricao" placeholder="Local ou observação (opcional)" maxlength="2000"></label>
+                <label class="field wide">Início <input name="data_hora_inicio" type="datetime-local" required></label>
+                <label class="field wide">Término <input name="data_hora_fim" type="datetime-local"></label>
+              </div>
+              <div class="form-actions"><button class="btn" type="submit">Salvar compromisso</button><button class="quiet-btn" type="reset">Limpar</button></div>
+            </form>
+            <ul id="compromissos" class="collection" style="margin-top:16px"></ul>
+          </section>
+        </div>
+      </div>
+    </section>
+  </main>
+  <script>
+    const $ = s => document.querySelector(s);
+    const ST = {pendente:'A fazer', em_andamento:'Em andamento', concluida:'Concluída'};
+    const PR = {baixa:'Baixa', media:'Normal', alta:'Alta'};
+    let d = {tarefas:[], categorias:[], compromissos:[]};
+    const esc = s => String(s ?? '').replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`);
+    const tela = logado => { $('#app').hidden = !logado; $('#auth').hidden = logado; };
+    const dataLocal = date => `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}-${String(date.getDate()).padStart(2,'0')}`;
+    const dataHoje = () => dataLocal(new Date());
+    const dataBR = s => s ? s.slice(0,10).split('-').reverse().join('/') + (s.length > 10 ? ' às ' + s.slice(11) : '') : '';
+    async function api(url, method = 'GET', body) {
+      const r = await fetch('/api/' + url, {method, headers: {'Content-Type':'application/json'}, body: body && JSON.stringify(body)});
+      const j = await r.json();
+      if (!r.ok) { if (r.status === 401) tela(false); throw Error(j.erro); }
+      return j;
+    }
+    const tentar = fn => async e => {
+      if (e?.type === 'submit') e.preventDefault();
+      $('#erro').hidden = true;
+      try { await fn(e); } catch (x) { $('#erro').textContent = x.message; $('#erro').hidden = false; }
+    };
+    const opcoes = (el, vazio, pares) => {
+      const v = el.value;
+      el.innerHTML = [['', vazio], ...pares].map(([k,n]) => `<option value="${esc(k)}">${esc(n)}</option>`).join('');
+      el.value = v; if (el.selectedIndex < 0) el.value = '';
+    };
+    function item(r, x, cls, info) {
+      const id = x.id_tarefa ?? x.id_compromisso;
+      const status = r === 'tarefas' ? `<select data-st="${id}" aria-label="Estado da tarefa">${Object.entries(ST).map(([k,n]) => `<option value="${k}" ${k === x.status ? 'selected' : ''}>${n}</option>`).join('')}</select>` : '';
+      return `<li class="entry ${cls}"><div class="entry-main"><strong class="entry-title">${esc(x.titulo)}</strong><small class="entry-meta">${esc(info)}</small>${x.descricao ? `<small class="entry-description">${esc(x.descricao)}</small>` : ''}</div>${status}<div class="actions"><button class="quiet-btn" data-a="editar" data-r="${r}" data-id="${id}">Editar</button><button class="quiet-btn" data-a="excluir" data-r="${r}" data-id="${id}">Excluir</button></div></li>`;
+    }
+    function desenhar() {
+      const cats = d.categorias.map(c => [c.id_categoria, c.nome]);
+      opcoes($('[name=id_categoria]'), 'Sem categoria', cats);
+      opcoes($('#fc'), 'Todas as categorias', cats);
+      const hoje = dataHoje();
+      const tarefasAbertas = d.tarefas.filter(t => t.status !== 'concluida');
+      const atrasadas = tarefasAbertas.filter(t => t.data_vencimento && t.data_vencimento < hoje).length;
+      $('#resumo').innerHTML = [
+        ['Em aberto', tarefasAbertas.length, ''],
+        ['Em andamento', d.tarefas.filter(t => t.status === 'em_andamento').length, ''],
+        ['Concluídas', d.tarefas.filter(t => t.status === 'concluida').length, ''],
+        ['Atrasadas', atrasadas, atrasadas ? 'late' : '']
+      ].map(([label, total, cls]) => `<div class="metric ${cls}"><span>${label}</span><strong>${total}</strong></div>`).join('');
+      const agora = new Date();
+      $('#hoje').textContent = new Intl.DateTimeFormat('pt-BR', {weekday:'long', day:'numeric', month:'long'}).format(agora);
+
+      const termo = $('#busca').value.trim().toLocaleLowerCase('pt-BR');
+      const faixaPrazo = $('#fprazo').value;
+      const inicioHoje = new Date(`${hoje}T00:00:00`);
+      const lista = d.tarefas.filter(t => {
+        const nomeCategoria = cats.find(c => c[0] === t.id_categoria)?.[1] ?? '';
+        const texto = `${t.titulo} ${t.descricao ?? ''} ${nomeCategoria}`.toLocaleLowerCase('pt-BR');
+        if (termo && !texto.includes(termo)) return false;
+        if ($('#fs').value && t.status !== $('#fs').value) return false;
+        if ($('#fp').value && t.prioridade !== $('#fp').value) return false;
+        if ($('#fc').value && t.id_categoria != $('#fc').value) return false;
+        if (!faixaPrazo) return true;
+        if (faixaPrazo === 'sem_prazo') return !t.data_vencimento;
+        if (!t.data_vencimento) return false;
+        const dias = Math.round((new Date(`${t.data_vencimento}T00:00:00`) - inicioHoje) / 86400000);
+        if (faixaPrazo === 'atrasadas') return t.status !== 'concluida' && dias < 0;
+        if (faixaPrazo === 'hoje') return dias === 0;
+        return dias >= 0 && dias <= 7;
+      });
+      $('#contagem-tarefas').textContent = `${lista.length} de ${d.tarefas.length}`;
+      $('#tarefas').innerHTML = lista.map(t => {
+        const meta = [`Prioridade ${PR[t.prioridade]}`, cats.find(c => c[0] === t.id_categoria)?.[1], t.data_vencimento && `Prazo ${dataBR(t.data_vencimento)}`].filter(Boolean).join(' · ');
+        return item('tarefas', t, `${t.prioridade} ${t.status}`, meta);
+      }).join('') || '<li class="empty">Nenhuma tarefa por aqui. Tente mudar os filtros ou adicione uma tarefa acima.</li>';
+      $('#categorias').innerHTML = d.categorias.map(c => `<li class="category-row"><div><strong>${esc(c.nome)}</strong>${c.descricao ? `<small>${esc(c.descricao)}</small>` : ''}</div><div class="actions"><button class="quiet-btn" data-a="editar" data-r="categorias" data-id="${c.id_categoria}">Editar</button><button class="quiet-btn" data-a="excluir" data-r="categorias" data-id="${c.id_categoria}">Excluir</button></div></li>`).join('') || '<li class="empty">Ainda não há categorias.</li>';
+      $('#compromissos').innerHTML = d.compromissos.map(c => item('compromissos', c, '', `${dataBR(c.data_hora_inicio)}${c.data_hora_fim ? ' — ' + dataBR(c.data_hora_fim) : ''}`)).join('') || '<li class="empty">Nenhum compromisso cadastrado.</li>';
+    }
+    async function carregar() {
+      for (const r in d) d[r] = await api(r);
+      desenhar();
+    }
+    const limpar = f => { f.reset(); delete f.dataset.id; };
+    async function iniciar() {
+      const u = await api('eu');
+      $('#quem').textContent = u.nome;
+      tela(true);
+      await carregar();
+    }
+    $('#fa').onsubmit = tentar(async e => {
+      await api(e.submitter.value, 'POST', Object.fromEntries(new FormData(e.target)));
+      e.target.reset();
+      await iniciar();
+    });
+    document.querySelectorAll('form[data-r]').forEach(f => {
+      f.onreset = () => delete f.dataset.id;
+      f.onsubmit = tentar(async e => {
+        const id = f.dataset.id;
+        await api(f.dataset.r + (id ? '/' + id : ''), id ? 'PUT' : 'POST', Object.fromEntries(new FormData(f)));
+        limpar(f);
+        await carregar();
+      });
+    });
+    $('#app').onclick = tentar(async e => {
+      const botao = e.target.closest('button[data-a]');
+      if (!botao) return;
+      const {a, r, id} = botao.dataset;
+      if (a === 'excluir') {
+        const aviso = r === 'categorias'
+          ? 'Excluir esta categoria? As tarefas vinculadas serão mantidas, mas ficarão sem categoria.'
+          : 'Excluir este registro?';
+        if (!confirm(aviso)) return;
+        await api(`${r}/${id}`, 'DELETE');
+        const f = $(`form[data-r=${r}]`);
+        if (f.dataset.id === id) limpar(f);
+        await carregar();
+      }
+      if (a === 'editar') {
+        const f = $(`form[data-r=${r}]`);
+        const x = d[r].find(x => String(x.id_tarefa ?? x.id_compromisso ?? x.id_categoria) === id);
+        for (const el of f.elements) if (el.name) el.value = x[el.name] ?? '';
+        f.dataset.id = id;
+        f.scrollIntoView({behavior:'smooth', block:'center'});
+        (f.elements.titulo ?? f.elements.nome)?.focus();
+      }
+    });
+    $('#tarefas').onchange = tentar(async e => {
+      if (!e.target.dataset.st) return;
+      await api('tarefas/' + e.target.dataset.st, 'PUT', {status: e.target.value});
+      await carregar();
+    });
+    opcoes($('#fs'), 'Todos os estados', Object.entries(ST));
+    opcoes($('#fp'), 'Todas as prioridades', Object.entries(PR));
+    $('#fs').onchange = $('#fp').onchange = $('#fc').onchange = $('#fprazo').onchange = desenhar;
+    $('#busca').oninput = desenhar;
+    $('#sair').onclick = tentar(async () => {
+      await api('logout', 'POST', {});
+      document.querySelectorAll('form').forEach(limpar);
+      d = {tarefas:[], categorias:[], compromissos:[]};
+      desenhar();
+      tela(false);
+    });
+    iniciar().catch(error => {
+      tela(false);
+      if (error.message !== 'Faça login.') {
+        $('#erro').textContent = error.message;
+        $('#erro').hidden = false;
+      }
+    });
+  </script>
+</body>
+</html>

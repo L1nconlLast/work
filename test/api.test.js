@@ -12,7 +12,7 @@ test('fluxo principal, validações e isolamento entre usuários', async t => {
       const r = await fetch(`${base}/api/${rota}`, { method, body: body && JSON.stringify(body),
         headers: { cookie, 'Content-Type': 'application/json' } });
       cookie = r.headers.get('set-cookie')?.split(';')[0] ?? cookie;
-      return { s: r.status, j: await r.json() };
+      return { s: r.status, j: await r.json(), retry: r.headers.get('retry-after') };
     };
   };
   const a = cliente(), b = cliente();
@@ -22,7 +22,9 @@ test('fluxo principal, validações e isolamento entre usuários', async t => {
   assert.equal((await a('cadastro', 'POST', conta('a@x.com'))).s, 200);
   assert.equal((await b('cadastro', 'POST', conta('b@x.com'))).s, 200);
   assert.equal((await cliente()('cadastro', 'POST', conta('a@x.com'))).s, 409);
+  assert.equal((await cliente()('cadastro', 'POST', { ...conta('senha@x.com'), senha: 's'.repeat(129) })).s, 400);
   const cat = (await a('categorias', 'POST', { nome: 'Estudos' })).j.id_categoria;
+  assert.equal((await a(`categorias/${cat}`, 'PUT', { nome: 'Faculdade' })).j.nome, 'Faculdade');
   const tar = await a('tarefas', 'POST', { titulo: 'DER', id_categoria: cat, prioridade: 'alta' });
   assert.equal(tar.s, 201);
   const url = `tarefas/${tar.j.id_tarefa}`;
@@ -41,4 +43,10 @@ test('fluxo principal, validações e isolamento entre usuários', async t => {
   assert.equal((await a('eu')).s, 401);
   assert.equal((await a('login', 'POST', conta('a@x.com'))).s, 200);
   assert.equal((await cliente()('login', 'POST', { email: 'a@x.com', senha: 'senha-incorreta' })).s, 401);
+  assert.equal((await cliente()('login', 'POST', conta('a@x.com'))).s, 200);
+  for (let i = 0; i < 5; i++)
+    assert.equal((await cliente()('login', 'POST', { email: 'a@x.com', senha: 'senha-incorreta' })).s, 401);
+  const bloqueio = await cliente()('login', 'POST', conta('a@x.com'));
+  assert.equal(bloqueio.s, 429);
+  assert.ok(Number(bloqueio.retry) > 0);
 });

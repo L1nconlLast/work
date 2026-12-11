@@ -36,7 +36,36 @@ export function criarApp(arquivo = 'organiza.db') {
   const get = (sql, ...a) => db.prepare(sql).get(...a);
   const all = (sql, ...a) => db.prepare(sql).all(...a);
   const run = (sql, ...a) => db.prepare(sql).run(...a);
+  const tentativasLogin = new Map();
+  const limiteTentativas = 5;
+  const janelaLogin = 15 * 60 * 1000;
+  const ipDaRequisicao = req => {
+    const encaminhados = process.env.TRUST_PROXY === '1' ? req.headers['x-forwarded-for'] : '';
+    return (typeof encaminhados === 'string' ? encaminhados.split(',').pop().trim() : '') ||
+      req.socket.remoteAddress || 'desconhecido';
+  };
   run('DELETE FROM sessao WHERE expira<=?', Date.now());
+
+  function registrarFalhaLogin(req) {
+    const ip = ipDaRequisicao(req);
+    const agora = Date.now();
+    let estado = tentativasLogin.get(ip);
+    if (!estado || estado.expira <= agora) estado = { quantidade: 0, expira: agora + janelaLogin };
+    estado.quantidade++;
+    if (estado.quantidade === limiteTentativas) estado.expira = agora + janelaLogin;
+    tentativasLogin.set(ip, estado);
+    if (tentativasLogin.size > 1000) {
+      for (const [chave, valor] of tentativasLogin) if (valor.expira <= agora) tentativasLogin.delete(chave);
+    }
+  }
+  function verificarLimiteLogin(req, res) {
+    const ip = ipDaRequisicao(req);
+    const estado = tentativasLogin.get(ip);
+    if (estado?.expira > Date.now() && estado.quantidade >= limiteTentativas) {
+      res.setHeader('Retry-After', Math.ceil((estado.expira - Date.now()) / 1000));
+      fail(429, 'Muitas tentativas de login. Aguarde 15 minutos e tente novamente.');
+    }
+  }
 
   const recursos = {
     categorias: { tabela: 'categoria', pk: 'id_categoria', ordem: 'nome', validar: b => ({
@@ -91,14 +120,21 @@ export function criarApp(arquivo = 'organiza.db') {
       const senha = String(b.senha ?? '');
       if (nome === 'cadastro') {
         if (!/^\S+@\S+\.\S+$/.test(email)) fail(400, 'E-mail inválido.');
-        if (senha.length < 8) fail(400, 'A senha precisa ter ao menos 8 caracteres.');
+        if (email.length > 254) fail(400, 'E-mail muito longo.');
+        if (senha.length < 8 || senha.length > 128)
+          fail(400, 'A senha precisa ter entre 8 e 128 caracteres.');
         const n = texto(b.nome, 'o nome', true);
         if (get('SELECT 1 FROM usuario WHERE email=?', email)) fail(409, 'E-mail já cadastrado.');
         run('INSERT INTO usuario(nome,email,senha_hash) VALUES(?,?,?)', n, email, hash(senha));
+      } else {
+        verificarLimiteLogin(req, res);
       }
       const u = get('SELECT * FROM usuario WHERE email=?', email);
-      if (!u || !verificarSenha(senha, u.senha_hash))
+      if (senha.length > 128 || !u || !verificarSenha(senha, u.senha_hash)) {
+        if (nome === 'login') registrarFalhaLogin(req);
         fail(401, 'E-mail ou senha incorretos.');
+      }
+      if (nome === 'login') tentativasLogin.delete(ipDaRequisicao(req));
       return entrar(res, u);
     }
     const token = /(?:^|; )sid=(\w+)/.exec(req.headers.cookie ?? '')?.[1] ?? '';

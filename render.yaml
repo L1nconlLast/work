@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: organiza
+    runtime: node
+    plan: starter
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /api/saude
+    envVars:
+      - key: DB_FILE
+        value: /var/data/organiza.db
+      - key: COOKIE_SECURE
+        value: "1"
+      - key: TRUST_PROXY
+        value: "1"
+    disk:
+      name: organiza-data
+      mountPath: /var/data
+      sizeGB: 1
