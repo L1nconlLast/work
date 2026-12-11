@@ -8,6 +8,13 @@ const fail = (status, msg) => { throw Object.assign(new Error(msg), { status });
 const sha = t => createHash('sha256').update(t).digest('hex');
 const hash = (senha, salt = randomBytes(16).toString('hex')) =>
   `${salt}:${scryptSync(senha, salt, 64).toString('hex')}`;
+const verificarSenha = (senha, senhaHash) => {
+  const [salt, digest] = String(senhaHash).split(':');
+  if (!salt || !digest) return false;
+  const calculado = Buffer.from(hash(senha, salt).split(':')[1], 'hex');
+  const esperado = Buffer.from(digest, 'hex');
+  return calculado.length === esperado.length && timingSafeEqual(calculado, esperado);
+};
 const texto = (v, nome, obrigatorio = false, max = 200) => {
   const s = typeof v === 'string' ? v.trim() : '';
   if (obrigatorio && !s) fail(400, `Informe ${nome}.`);
@@ -29,6 +36,7 @@ export function criarApp(arquivo = 'organiza.db') {
   const get = (sql, ...a) => db.prepare(sql).get(...a);
   const all = (sql, ...a) => db.prepare(sql).all(...a);
   const run = (sql, ...a) => db.prepare(sql).run(...a);
+  run('DELETE FROM sessao WHERE expira<=?', Date.now());
 
   const recursos = {
     categorias: { tabela: 'categoria', pk: 'id_categoria', ordem: 'nome', validar: b => ({
@@ -64,12 +72,19 @@ export function criarApp(arquivo = 'organiza.db') {
   async function corpo(req) {
     if (!req.headers['content-type']?.startsWith('application/json')) fail(415, 'Envie JSON.');
     let s = '';
-    for await (const c of req) if ((s += c).length > 1e4) fail(413, 'Requisição grande demais.');
-    try { return Object(JSON.parse(s)); } catch { fail(400, 'JSON inválido.'); }
+    for await (const c of req) {
+      s += c;
+      if (Buffer.byteLength(s) > 1e4) fail(413, 'Requisição grande demais.');
+    }
+    let valor;
+    try { valor = JSON.parse(s); } catch { fail(400, 'JSON inválido.'); }
+    if (!valor || typeof valor !== 'object' || Array.isArray(valor)) fail(400, 'Envie um objeto JSON.');
+    return valor;
   }
 
   async function api(req, res, [nome, id]) {
     const m = req.method;
+    if (nome === 'saude' && m === 'GET') return { status: 'ok' };
     if (m === 'POST' && (nome === 'cadastro' || nome === 'login')) {
       const b = await corpo(req);
       const email = String(b.email ?? '').trim().toLowerCase();
@@ -82,7 +97,7 @@ export function criarApp(arquivo = 'organiza.db') {
         run('INSERT INTO usuario(nome,email,senha_hash) VALUES(?,?,?)', n, email, hash(senha));
       }
       const u = get('SELECT * FROM usuario WHERE email=?', email);
-      if (!u || !timingSafeEqual(Buffer.from(u.senha_hash), Buffer.from(hash(senha, u.senha_hash.split(':')[0]))))
+      if (!u || !verificarSenha(senha, u.senha_hash))
         fail(401, 'E-mail ou senha incorretos.');
       return entrar(res, u);
     }
@@ -120,10 +135,13 @@ export function criarApp(arquivo = 'organiza.db') {
     const partes = req.url.split('?')[0].split('/').filter(Boolean);
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Referrer-Policy', 'no-referrer');
     if (partes[0] !== 'api') {
       if (partes.length) return res.writeHead(404).end();
+      res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:");
       return res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(read('../public/index.html'));
     }
+    res.setHeader('Cache-Control', 'no-store');
     let saida;
     try { saida = await api(req, res, partes.slice(1)); }
     catch (e) {

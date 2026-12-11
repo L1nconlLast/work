@@ -17,6 +17,7 @@ test('fluxo principal, validações e isolamento entre usuários', async t => {
   };
   const a = cliente(), b = cliente();
   const conta = email => ({ nome: 'Teste', email, senha: 'senha-segura' });
+  assert.deepEqual((await a('saude')).j, { status: 'ok' });
   assert.equal((await a('tarefas')).s, 401);
   assert.equal((await a('cadastro', 'POST', conta('a@x.com'))).s, 200);
   assert.equal((await b('cadastro', 'POST', conta('b@x.com'))).s, 200);
@@ -39,4 +40,5 @@ test('fluxo principal, validações e isolamento entre usuários', async t => {
   await a('logout', 'POST', {});
   assert.equal((await a('eu')).s, 401);
   assert.equal((await a('login', 'POST', conta('a@x.com'))).s, 200);
+  assert.equal((await cliente()('login', 'POST', { email: 'a@x.com', senha: 'senha-incorreta' })).s, 401);
 });
