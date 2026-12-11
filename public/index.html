@@ -1,0 +1,123 @@
+<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Organiza</title>
+<style>
+:root{--f:#eef2f6;--c:#fff;--t:#1d2a44;--a:#2f5bea;--l:#c9d2e0;color-scheme:light}
+@media(prefers-color-scheme:dark){:root{--f:#131a2a;--c:#1c2539;--t:#e6ebf5;--a:#7d9bff;--l:#34405c;color-scheme:dark}}
+*{box-sizing:border-box}body{margin:0;background:var(--f);color:var(--t);font:16px/1.45 "Trebuchet MS",system-ui,sans-serif}
+main{max-width:960px;margin:auto;padding:20px}h1{font-size:2rem;margin:0}header{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+input,select,button{font:inherit;color:inherit;background:var(--c);border:1px solid var(--l);border-radius:6px;padding:8px;max-width:100%}
+button{cursor:pointer}.p{background:var(--a);color:var(--f);border-color:var(--a)}
+form,.barra{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}form input:not([type]){flex:1 1 180px}label{display:flex;gap:6px;align-items:center}
+ul{list-style:none;padding:0}li{display:flex;flex-wrap:wrap;gap:8px;align-items:center;background:var(--c);padding:10px 12px;margin:6px 0;border-left:6px solid var(--a)}
+li div{flex:1 1 200px;overflow-wrap:anywhere}li small{display:block;opacity:.75}.alta{border-color:#d0453a}.media{border-color:#c98a20}.baixa{border-color:#35906a}.concluida b{text-decoration:line-through}
+#resumo{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:1px;background:var(--l);margin:16px 0}#resumo p{background:var(--c);margin:0;padding:12px}#resumo b{font-size:1.8rem;display:block}
+#auth{max-width:360px;margin:10vh auto}#auth form{flex-direction:column}#auth input{flex:none!important}#erro{position:sticky;top:0;color:#fff;background:#b3302a;padding:10px;z-index:1}[hidden]{display:none!important}
+</style>
+<main>
+<p id="erro" role="alert" hidden></p>
+<section id="auth" hidden><h1>Organiza</h1><p>Suas tarefas e compromissos em um só lugar.</p>
+<form id="fa"><input name="nome" placeholder="Nome (só para criar conta)"><input name="email" type="email" placeholder="E-mail" required><input name="senha" type="password" placeholder="Senha (mínimo 8)" required>
+<button class="p" value="login">Entrar</button><button value="cadastro">Criar conta</button></form></section>
+<section id="app" hidden><header><h1>Organiza</h1><span><span id="quem"></span> <button id="sair">Sair</button></span></header>
+<div id="resumo"></div>
+<h2>Tarefas</h2>
+<form data-r="tarefas"><input name="titulo" placeholder="Título da tarefa" required><input name="descricao" placeholder="Descrição">
+<label>Vence <input name="data_vencimento" type="date"></label>
+<select name="prioridade" aria-label="Prioridade"><option value="baixa">Baixa</option><option value="media" selected>Média</option><option value="alta">Alta</option></select>
+<select name="status" aria-label="Status"><option value="pendente">Pendente</option><option value="em_andamento">Em andamento</option><option value="concluida">Concluída</option></select>
+<select name="id_categoria" aria-label="Categoria"></select><button class="p">Salvar tarefa</button><button type="reset">Limpar</button></form>
+<form data-r="categorias"><input name="nome" placeholder="Nova categoria" required><button>Criar categoria</button></form>
+<div class="barra"><select id="fs" aria-label="Filtrar status"></select><select id="fp" aria-label="Filtrar prioridade"></select><select id="fc" aria-label="Filtrar categoria"></select><button id="excat">Excluir categoria filtrada</button></div>
+<ul id="tarefas"></ul>
+<h2>Compromissos</h2>
+<form data-r="compromissos"><input name="titulo" placeholder="Título do compromisso" required><input name="descricao" placeholder="Descrição">
+<label>Início <input name="data_hora_inicio" type="datetime-local" required></label><label>Fim <input name="data_hora_fim" type="datetime-local"></label><button class="p">Salvar compromisso</button><button type="reset">Limpar</button></form>
+<ul id="compromissos"></ul></section></main>
+<script>
+const $ = s => document.querySelector(s);
+const ST = {pendente:'Pendente', em_andamento:'Em andamento', concluida:'Concluída'};
+const PR = {baixa:'Baixa', media:'Média', alta:'Alta'};
+let d = {tarefas:[], categorias:[], compromissos:[]};
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`);
+const br = s => s ? s.slice(0,10).split('-').reverse().join('/') + (s.length > 10 ? ' ' + s.slice(11) : '') : '';
+const tela = logado => { $('#app').hidden = !logado; $('#auth').hidden = logado; };
+async function api(url, method = 'GET', body) {
+  const r = await fetch('/api/' + url, {method, headers: {'Content-Type':'application/json'}, body: body && JSON.stringify(body)});
+  const j = await r.json();
+  if (!r.ok) { if (r.status === 401) tela(false); throw Error(j.erro); }
+  return j;
+}
+const tentar = fn => async e => {
+  $('#erro').hidden = true;
+  try { await fn(e); } catch (x) { $('#erro').textContent = x.message; $('#erro').hidden = false; }
+};
+const opcoes = (el, vazio, pares) => {
+  const v = el.value;
+  el.innerHTML = [['', vazio], ...pares].map(([k,n]) => `<option value="${k}">${esc(n)}</option>`).join('');
+  el.value = v; if (el.selectedIndex < 0) el.value = '';
+};
+const item = (r, x, cls, info) => `<li class="${cls}"><div><b>${esc(x.titulo)}</b><small>${esc(info)}</small><small>${esc(x.descricao)}</small></div>
+${r === 'tarefas' ? `<select data-st="${x.id_tarefa}" aria-label="Status">${Object.entries(ST).map(([k,n]) => `<option value="${k}" ${k === x.status ? 'selected' : ''}>${n}</option>`).join('')}</select>` : ''}
+<button data-a="editar" data-r="${r}" data-id="${x.id_tarefa ?? x.id_compromisso}">Editar</button><button data-a="excluir" data-r="${r}" data-id="${x.id_tarefa ?? x.id_compromisso}">Excluir</button></li>`;
+function desenhar() {
+  const cats = d.categorias.map(c => [c.id_categoria, c.nome]);
+  opcoes($('[name=id_categoria]'), 'Sem categoria', cats);
+  opcoes($('#fc'), 'Todas as categorias', cats);
+  const hoje = new Date().toLocaleDateString('sv');
+  const n = s => d.tarefas.filter(t => t.status === s).length;
+  $('#resumo').innerHTML = [...Object.entries(ST).map(([k,v]) => [v, n(k)]),
+    ['Atrasadas', d.tarefas.filter(t => t.status !== 'concluida' && t.data_vencimento && t.data_vencimento < hoje).length]]
+    .map(([v,q]) => `<p><b>${q}</b>${v}</p>`).join('');
+  const lista = d.tarefas.filter(t => (!$('#fs').value || t.status === $('#fs').value) && (!$('#fp').value || t.prioridade === $('#fp').value) && (!$('#fc').value || t.id_categoria == $('#fc').value));
+  $('#tarefas').innerHTML = lista.map(t => item('tarefas', t, `${t.prioridade} ${t.status}`,
+    [`Prioridade ${PR[t.prioridade]}`, cats.find(c => c[0] === t.id_categoria)?.[1], t.data_vencimento && 'vence ' + br(t.data_vencimento)].filter(Boolean).join(', '))).join('') || '<p>Nenhuma tarefa aqui. Cadastre uma acima ou mude os filtros.</p>';
+  $('#compromissos').innerHTML = d.compromissos.map(c => item('compromissos', c, '', br(c.data_hora_inicio) + (c.data_hora_fim ? ' até ' + br(c.data_hora_fim) : ''))).join('') || '<p>Nenhum compromisso. Cadastre um acima.</p>';
+}
+async function carregar() {
+  for (const r in d) d[r] = await api(r);
+  desenhar();
+}
+const limpar = f => { f.reset(); delete f.dataset.id; };
+async function iniciar() {
+  const u = await api('eu');
+  $('#quem').textContent = u.nome; tela(true); await carregar();
+}
+$('#fa').onsubmit = tentar(async e => {
+  e.preventDefault();
+  await api(e.submitter.value, 'POST', Object.fromEntries(new FormData(e.target)));
+  e.target.reset(); await iniciar();
+});
+document.querySelectorAll('form[data-r]').forEach(f => {
+  f.onreset = () => delete f.dataset.id;
+  f.onsubmit = tentar(async e => {
+    e.preventDefault();
+    const id = f.dataset.id;
+    await api(f.dataset.r + (id ? '/' + id : ''), id ? 'PUT' : 'POST', Object.fromEntries(new FormData(f)));
+    limpar(f); await carregar();
+  });
+});
+$('#app').onclick = tentar(async e => {
+  const {a, r, id} = e.target.dataset;
+  if (a === 'excluir' && confirm('Excluir este registro?')) {
+    await api(`${r}/${id}`, 'DELETE');
+    const f = $(`form[data-r=${r}]`); if (f.dataset.id === id) limpar(f);
+    await carregar();
+  }
+  if (a === 'editar') {
+    const f = $(`form[data-r=${r}]`);
+    const x = d[r].find(x => (x.id_tarefa ?? x.id_compromisso) == id);
+    for (const el of f.elements) if (el.name) el.value = x[el.name] ?? '';
+    f.dataset.id = id; f.scrollIntoView(); f.elements.titulo.focus();
+  }
+});
+$('#tarefas').onchange = tentar(async e => { await api('tarefas/' + e.target.dataset.st, 'PUT', {status: e.target.value}); await carregar(); });
+opcoes($('#fs'), 'Todos os status', Object.entries(ST));
+opcoes($('#fp'), 'Todas as prioridades', Object.entries(PR));
+$('#fs').onchange = $('#fp').onchange = $('#fc').onchange = desenhar;
+$('#excat').onclick = tentar(async () => {
+  const id = $('#fc').value;
+  if (!id) throw Error('Escolha uma categoria no filtro primeiro.');
+  if (confirm('Excluir a categoria? As tarefas ficam sem categoria.')) { await api('categorias/' + id, 'DELETE'); $('#fc').value = ''; await carregar(); }
+});
+$('#sair').onclick = tentar(async () => { await api('logout', 'POST', {}); document.querySelectorAll('form').forEach(limpar); d = {tarefas:[], categorias:[], compromissos:[]}; desenhar(); tela(false); });
+iniciar().catch(() => tela(false));
+</script></html>
